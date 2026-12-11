@@ -168,6 +168,21 @@ def test_doctor_fails_when_app_import_fails(tmp_path: Path):
     assert "Doctor passed" not in result.stdout
 
 
+def test_doctor_names_a_missing_agent_symbol(tmp_path: Path):
+    message = (
+        "Agent-API unvollständig: connect fehlt in hermes_cli.kanban_db "
+        "und hermes_cli.kanban_db_connect"
+    )
+    result = _doctor(
+        tmp_path,
+        "#!/bin/sh\nprintf '%s\\n' '" + message + "' >&2\nexit 1\n",
+    )
+    assert result.returncode != 0
+    assert f"[FAIL] {message}" in result.stdout
+    assert "app import failed" not in result.stdout
+    assert "Doctor passed" not in result.stdout
+
+
 def test_doctor_passes_when_app_import_succeeds(tmp_path: Path):
     result = _doctor(tmp_path, "#!/bin/sh\nexit 0\n")
     assert result.returncode == 0, result.stdout + result.stderr

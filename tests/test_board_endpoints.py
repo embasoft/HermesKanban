@@ -46,3 +46,58 @@ def test_board_view_accepts_empty_frontend_filters(client):
     )
     assert response.status_code == 200, response.text
     assert any(task['title'] == 'Visible task' for task in response.json()['tasks'])
+
+
+def test_board_table_and_task_routes_return_task_data(client):
+    created = client.post(
+        "/api/tasks",
+        json={"title": "Board adapter task", "body": "Visible on the board"},
+    )
+    assert created.status_code == 200, created.text
+    task_id = created.json()["task"]["id"]
+
+    board = client.get("/api/board")
+    assert board.status_code == 200, board.text
+    board_body = board.json()
+    assert board_body["board"]
+    assert any(item["id"] == task_id for item in board_body["tasks"])
+    assert "stats" in board_body
+
+    table = client.get("/api/board/table", params={"q": "Board adapter"})
+    assert table.status_code == 200, table.text
+    table_body = table.json()
+    assert table_body["rows"]
+    assert any(row["id"] == task_id for row in table_body["rows"])
+    assert table_body["stats"]
+
+    unfiltered = client.get("/api/board/table")
+    assert unfiltered.status_code == 200, unfiltered.text
+    assert any(row["id"] == task_id for row in unfiltered.json()["rows"])
+
+    detail = client.get(f"/api/tasks/{task_id}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["task"]["id"] == task_id
+    assert detail.json()["task"]["title"] == "Board adapter task"
+
+    claim = client.post(f"/api/tasks/{task_id}/claim", json={"claimer": "board-smoke"})
+    assert claim.status_code == 200, claim.text
+
+    runs = client.get(f"/api/tasks/{task_id}/runs")
+    assert runs.status_code == 200, runs.text
+    runs_body = runs.json()
+    assert runs_body["runs"]
+    assert runs_body["active_run"]["ended_at"] is None
+    assert runs_body["active_run"]["task_id"] == task_id
+
+    ops = client.get("/api/ops/summary")
+    assert ops.status_code == 200, ops.text
+    ops_body = ops.json()
+    assert ops_body["summary"]["running"] >= 1
+    assert any(item["task"]["id"] == task_id for item in ops_body["running"])
+
+    done = client.post(f"/api/tasks/{task_id}/complete", json={"summary": "finished"})
+    assert done.status_code == 200, done.text
+    closed = client.get(f"/api/tasks/{task_id}/runs")
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["runs"]
+    assert closed.json()["active_run"] is None

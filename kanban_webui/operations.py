@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from .hermes_imports import kanban_db
+from . import agent_api as agent
 from .serializers import event_dict, run_dict, task_dict
 
 FAILURE_EVENT_KINDS = {
@@ -30,10 +30,10 @@ def build_operations_summary(
     """Build a read-only operations snapshot from existing Kanban DB rows."""
     current = int(now if now is not None else time.time())
     limit = max(1, min(int(recent_limit), 100))
-    default_failure_limit = int(getattr(kanban_db, "DEFAULT_FAILURE_LIMIT", 2) or 2)
-    tasks = kanban_db.list_tasks(conn, include_archived=False)
+    default_failure_limit = int(getattr(agent, "DEFAULT_FAILURE_LIMIT", 2) or 2)
+    tasks = agent.list_tasks(conn, include_archived=False)
 
-    running_items = [_running_item(conn, task, current) for task in tasks if task.status == "running" or kanban_db.active_run(conn, task.id)]
+    running_items = [_running_item(conn, task, current) for task in tasks if task.status == "running" or agent.active_run(conn, task.id)]
     retry_items = [
         _failure_item(conn, task, current, default_failure_limit, include_backoff=True)
         for task in tasks
@@ -73,12 +73,12 @@ def build_operations_summary(
     }
 
 
-def _task_preview(task: kanban_db.Task) -> dict[str, Any]:
+def _task_preview(task: agent.Task) -> dict[str, Any]:
     return task_dict(task, include_body=False)
 
 
-def _running_item(conn, task: kanban_db.Task, now: int) -> dict[str, Any]:
-    active = kanban_db.active_run(conn, task.id)
+def _running_item(conn, task: agent.Task, now: int) -> dict[str, Any]:
+    active = agent.active_run(conn, task.id)
     latest_event = _latest_event(conn, task.id)
     heartbeat_at = task.last_heartbeat_at or (active.last_heartbeat_at if active else None)
     heartbeat_age = now - int(heartbeat_at) if heartbeat_at else None
@@ -109,7 +109,7 @@ def _running_item(conn, task: kanban_db.Task, now: int) -> dict[str, Any]:
 
 def _failure_item(
     conn,
-    task: kanban_db.Task,
+    task: agent.Task,
     now: int,
     default_failure_limit: int,
     *,
@@ -143,19 +143,19 @@ def _failure_item(
 
 
 def _latest_event(conn, task_id: str):
-    events = kanban_db.list_events(conn, task_id)
+    events = agent.list_events(conn, task_id)
     return events[-1] if events else None
 
 
 def _latest_failure_event(conn, task_id: str):
-    events = [event for event in kanban_db.list_events(conn, task_id) if event.kind in FAILURE_EVENT_KINDS]
+    events = [event for event in agent.list_events(conn, task_id) if event.kind in FAILURE_EVENT_KINDS]
     return events[-1] if events else None
 
 
-def _last_failure_at(conn, task: kanban_db.Task, failure_event) -> int | None:
+def _last_failure_at(conn, task: agent.Task, failure_event) -> int | None:
     if failure_event is not None:
         return int(failure_event.created_at)
-    runs = kanban_db.list_runs(conn, task.id, include_active=False)
+    runs = agent.list_runs(conn, task.id, include_active=False)
     ended = [int(run.ended_at) for run in runs if run.ended_at]
     if ended:
         return max(ended)

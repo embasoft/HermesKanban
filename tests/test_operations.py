@@ -12,24 +12,24 @@ def _create(client, title: str, **extra: Any) -> str:
 
 
 def _mutate_task(task_id: str, assignments: dict[str, Any]) -> None:
-    from kanban_webui.hermes_imports import kanban_db
+    from kanban_webui import agent_api as agent
 
-    conn = kanban_db.connect(board='default')
+    conn = agent.connect(board='default')
     try:
         columns = ', '.join(f'{key} = ?' for key in assignments)
         values = [*assignments.values(), task_id]
-        with kanban_db.write_txn(conn):
+        with agent.write_txn(conn):
             conn.execute(f'UPDATE tasks SET {columns} WHERE id = ?', values)
     finally:
         conn.close()
 
 
 def _insert_event(task_id: str, kind: str, payload: dict[str, Any], created_at: int) -> None:
-    from kanban_webui.hermes_imports import kanban_db
+    from kanban_webui import agent_api as agent
 
-    conn = kanban_db.connect(board='default')
+    conn = agent.connect(board='default')
     try:
-        with kanban_db.write_txn(conn):
+        with agent.write_txn(conn):
             conn.execute(
                 'INSERT INTO task_events(task_id, kind, payload, created_at) VALUES (?, ?, ?, ?)',
                 (task_id, kind, json.dumps(payload, ensure_ascii=False), created_at),
@@ -39,11 +39,11 @@ def _insert_event(task_id: str, kind: str, payload: dict[str, Any], created_at: 
 
 
 def _set_run_heartbeat(task_id: str, heartbeat_at: int, started_at: int) -> None:
-    from kanban_webui.hermes_imports import kanban_db
+    from kanban_webui import agent_api as agent
 
-    conn = kanban_db.connect(board='default')
+    conn = agent.connect(board='default')
     try:
-        with kanban_db.write_txn(conn):
+        with agent.write_txn(conn):
             conn.execute(
                 'UPDATE task_runs SET last_heartbeat_at = ?, started_at = ? WHERE task_id = ? AND status = ?',
                 (heartbeat_at, started_at, task_id, 'running'),

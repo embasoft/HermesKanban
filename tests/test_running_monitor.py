@@ -11,9 +11,9 @@ def test_running_monitor_includes_run_heartbeat_log_and_context(client):
     heartbeat = client.post(f'/api/tasks/{task_id}/heartbeat', json={'note': 'still alive'})
     assert heartbeat.status_code == 200, heartbeat.text
 
-    from kanban_webui.hermes_imports import kanban_db
+    from kanban_webui import agent_api as agent
 
-    log_path = kanban_db.worker_log_path(task_id, board='default')
+    log_path = agent.worker_log_path(task_id, board='default')
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text('line 1\nline 2\n', encoding='utf-8')
 

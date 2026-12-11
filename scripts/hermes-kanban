@@ -304,15 +304,25 @@ doctor_cmd() {
 
   # Observe the app venv without installing. A missing agent dependency
   # must fail here instead of being repaired by a syncing `uv run`.
+  # Importing the app also resolves every Hermes Kanban symbol the WebUI needs.
   if [[ -n "$UV_BIN" && -f "$APP_DIR/pyproject.toml" ]]; then
+    local import_log
+    import_log="$(mktemp)"
     if (
       cd "$APP_DIR"
       "$UV_BIN" run --no-sync python -c "import kanban_webui.app"
-    ); then
+    ) >"$import_log" 2>&1; then
       ok "app import in uv environment"
     else
-      fail "app import failed in the uv environment. If the Hermes checkout exists, a runtime dependency is missing; run uv sync in $APP_DIR."
+      local api_gap
+      api_gap="$(grep -o 'Agent-API unvollständig:.*' "$import_log" | head -n 1 || true)"
+      if [[ -n "$api_gap" ]]; then
+        fail "$api_gap"
+      else
+        fail "app import failed in the uv environment. If the Hermes checkout exists, a runtime dependency is missing; run uv sync in $APP_DIR."
+      fi
     fi
+    rm -f "$import_log"
   fi
 
   mkdir -p "$STATE_DIR" "$(dirname "$LOG_PATH")" || fail "cannot create state/log dirs"

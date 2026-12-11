@@ -58,6 +58,26 @@ uv sync
 hermes-kanban doctor
 ```
 
+## `Agent-API unvollständig`
+
+Doctor and process start import the WebUI, which resolves every Hermes Kanban
+symbol the board uses. Hermes Agent split some of those functions out of
+`hermes_cli.kanban_db`. The adapter looks on that module first and then on
+the submodule that owns the symbol.
+
+If a later Hermes checkout drops a symbol from both places, start and doctor
+stop before the server answers requests. The failure names the symbol and
+the submodule:
+
+```text
+Agent-API unvollständig: connect fehlt in hermes_cli.kanban_db und hermes_cli.kanban_db_connect
+```
+
+That is an API mismatch with the Hermes checkout, not a missing
+`HERMES_AGENT_ROOT`. Point `HERMES_AGENT_ROOT` at a checkout that still
+provides the named symbol, or update Hermes KanbanWebUI to the adapter
+that matches that checkout.
+
 ## Port already in use
 
 Change the port in `~/.hermes/kanban-webui.env`:
