@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import app_update
 from .config import get_settings
-from .hermes_imports import kanban_db
+from . import agent_api as agent
 
 
 def _cmd_exists(name: str) -> bool:
@@ -36,8 +36,8 @@ def _gateway_hint() -> dict:
 
 def service_status() -> dict:
     settings = get_settings()
-    board = kanban_db.get_current_board()
-    db_path = kanban_db.kanban_db_path(board=board)
+    board = agent.get_current_board()
+    db_path = agent.kanban_db_path(board=board)
     return {
         "service": "kanban-webui",
         "ok": True,
@@ -50,7 +50,7 @@ def service_status() -> dict:
         "current_board": board,
         "db_path": str(db_path),
         "db_exists": Path(db_path).exists(),
-        "hermes_home": str(kanban_db.kanban_home()),
+        "hermes_home": str(agent.kanban_home()),
         "gateway": _gateway_hint(),
         "git": app_update.local_git_info(),
     }

@@ -4,31 +4,31 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from .hermes_imports import kanban_db
+from . import agent_api as agent
 
 
-def task_dict(task: kanban_db.Task, *, include_body: bool = True) -> dict[str, Any]:
+def task_dict(task: agent.Task, *, include_body: bool = True) -> dict[str, Any]:
     data = asdict(task)
     if not include_body and data.get("body"):
         body = str(data["body"])
         data["body_preview"] = body[:240] + ("…" if len(body) > 240 else "")
         data["body"] = None
     try:
-        data["age"] = kanban_db.task_age(task)
+        data["age"] = agent.task_age(task)
     except Exception:
         data["age"] = {}
     return data
 
 
-def comment_dict(comment: kanban_db.Comment) -> dict[str, Any]:
+def comment_dict(comment: agent.Comment) -> dict[str, Any]:
     return asdict(comment)
 
 
-def event_dict(event: kanban_db.Event) -> dict[str, Any]:
+def event_dict(event: agent.Event) -> dict[str, Any]:
     return asdict(event)
 
 
-def run_dict(run: kanban_db.Run) -> dict[str, Any]:
+def run_dict(run: agent.Run) -> dict[str, Any]:
     return asdict(run)
 
 

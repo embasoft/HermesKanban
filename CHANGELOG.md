@@ -9,6 +9,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Resolve Hermes Kanban symbols through one adapter after `kanban_db` was split, and fail startup and `hermes-kanban doctor` with the missing symbol instead of returning HTTP 500.
+- Treat a run as active when `ended_at` is unset, and pass board-table filters through so `/api/board/table` does not crash on query defaults.
 - Declare `ruamel.yaml==0.18.16` for Python 3.14, and `ruamel.yaml.clib==0.2.15` only where a wheel exists, so a fresh `uv sync` can import Hermes Agent.
 - Report the underlying import error when a Hermes checkout is present, and keep the `HERMES_AGENT_ROOT` hint when the checkout is missing.
 - Make `hermes-kanban doctor` fail when the app environment cannot import the Hermes checkout.

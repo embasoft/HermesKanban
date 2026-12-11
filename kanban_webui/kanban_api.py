@@ -1,8 +1,8 @@
-"""FastAPI routes that map KanbanWebUI controls to hermes_cli.kanban_db.
+"""FastAPI routes that map KanbanWebUI controls to the Hermes Kanban API.
 
-The important rule: Hermes' existing kanban_db module remains the single source
-of truth. This router only serializes, validates, and provides UX-friendly API
-surfaces around those functions.
+The Hermes Kanban database remains the source of truth. This router serializes,
+validates, and provides UX-friendly API surfaces, and it reaches that database
+only through kanban_webui.agent_api.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from .hermes_imports import kanban_db
+from . import agent_api as agent
 from .serializers import comment_dict, event_dict, links_for, run_dict, task_dict
 from .service_status import service_status
 from .ui_registry import registry
@@ -356,7 +356,7 @@ def _home_subscription_key(item: dict[str, Any]) -> tuple[str, str, str]:
 
 def _normalize_board(slug: Optional[str]) -> str:
     try:
-        normed = kanban_db._normalize_board_slug(slug) if slug else kanban_db.get_current_board()
+        normed = agent._normalize_board_slug(slug) if slug else agent.get_current_board()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return normed or "default"
@@ -364,7 +364,7 @@ def _normalize_board(slug: Optional[str]) -> str:
 
 def _resolve_board(slug: Optional[str]) -> str:
     board = _normalize_board(slug)
-    if not kanban_db.board_exists(board):
+    if not agent.board_exists(board):
         raise HTTPException(status_code=404, detail=f"board {board!r} does not exist")
     return board
 
@@ -400,15 +400,15 @@ def _raise_not_applyable(draft: dict[str, Any]) -> None:
 
 
 def _conn(board: Optional[str] = None):
-    return kanban_db.connect(board=_resolve_board(board))
+    return agent.connect(board=_resolve_board(board))
 
 
 def _board_counts(slug: str) -> dict[str, int]:
     try:
-        path = kanban_db.kanban_db_path(board=slug)
+        path = agent.kanban_db_path(board=slug)
         if not path.exists():
             return {}
-        conn = kanban_db.connect(board=slug)
+        conn = agent.connect(board=slug)
         try:
             rows = conn.execute("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
             return {row["status"]: int(row["n"]) for row in rows}
@@ -419,10 +419,10 @@ def _board_counts(slug: str) -> dict[str, int]:
 
 
 def _board_payload(slug: str) -> dict[str, Any]:
-    meta = kanban_db.read_board_metadata(slug)
+    meta = agent.read_board_metadata(slug)
     meta["counts"] = _board_counts(slug)
     meta["total"] = sum(meta["counts"].values())
-    meta["is_current"] = slug == kanban_db.get_current_board()
+    meta["is_current"] = slug == agent.get_current_board()
     return meta
 
 
@@ -441,7 +441,7 @@ def _normalize_assignee(value: Optional[str]) -> Optional[str]:
     if not text:
         return None
     try:
-        return kanban_db._canonical_assignee(text)
+        return agent._canonical_assignee(text)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -456,7 +456,7 @@ def _insert_event(conn, task_id: str, kind: str, payload: Optional[dict[str, Any
 def _set_status_direct(conn, task_id: str, status: str) -> bool:
     if status == "running":
         raise HTTPException(status_code=400, detail="use claim/dispatch instead of direct running status")
-    with kanban_db.write_txn(conn):
+    with agent.write_txn(conn):
         prev = conn.execute("SELECT status, current_run_id FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if prev is None:
             return False
@@ -477,7 +477,7 @@ def _set_status_direct(conn, task_id: str, status: str) -> bool:
             return False
         run_id = None
         if was_running and status != "running" and prev["current_run_id"]:
-            run_id = kanban_db._end_run(
+            run_id = agent._end_run(
                 conn,
                 task_id,
                 outcome="reclaimed",
@@ -486,7 +486,7 @@ def _set_status_direct(conn, task_id: str, status: str) -> bool:
             )
         _insert_event(conn, task_id, "status", {"status": status})
     if status in ("ready", "done"):
-        kanban_db.recompute_ready(conn)
+        agent.recompute_ready(conn)
     return True
 
 
@@ -536,8 +536,8 @@ def _normalize_writeable_task_updates(payload: UpdateTaskBody) -> dict[str, Any]
             if not str(value or "").strip():
                 raise HTTPException(status_code=400, detail="title cannot be empty")
             value = str(value).strip()
-        if key == "workspace_kind" and value not in kanban_db.VALID_WORKSPACE_KINDS:
-            raise HTTPException(status_code=400, detail=f"workspace_kind must be one of {sorted(kanban_db.VALID_WORKSPACE_KINDS)}")
+        if key == "workspace_kind" and value not in agent.VALID_WORKSPACE_KINDS:
+            raise HTTPException(status_code=400, detail=f"workspace_kind must be one of {sorted(agent.VALID_WORKSPACE_KINDS)}")
         if key == "skills" and value is not None:
             cleaned: list[str] = []
             seen: set[str] = set()
@@ -562,7 +562,7 @@ def _apply_create_workflow_fields(
 ) -> None:
     if workflow_template_id is None and current_step_key is None:
         return
-    with kanban_db.write_txn(conn):
+    with agent.write_txn(conn):
         conn.execute(
             "UPDATE tasks SET workflow_template_id = ?, current_step_key = ? WHERE id = ?",
             (workflow_template_id, current_step_key, task_id),
@@ -576,7 +576,7 @@ def _apply_create_workflow_fields(
 
 
 def _apply_task_update(conn, task_id: str, payload: UpdateTaskBody) -> dict[str, Any]:
-    task = kanban_db.get_task(conn, task_id)
+    task = agent.get_task(conn, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"task {task_id} not found")
 
@@ -587,7 +587,7 @@ def _apply_task_update(conn, task_id: str, payload: UpdateTaskBody) -> dict[str,
     if payload.status is not None:
         status = payload.status
         if status == "done":
-            ok = kanban_db.complete_task(
+            ok = agent.complete_task(
                 conn,
                 task_id,
                 result=payload.result,
@@ -595,12 +595,12 @@ def _apply_task_update(conn, task_id: str, payload: UpdateTaskBody) -> dict[str,
                 metadata=payload.metadata,
             )
         elif status == "blocked":
-            ok = kanban_db.block_task(conn, task_id, reason=payload.block_reason)
+            ok = agent.block_task(conn, task_id, reason=payload.block_reason)
         elif status == "ready":
-            current = kanban_db.get_task(conn, task_id)
-            ok = kanban_db.unblock_task(conn, task_id) if current and current.status == "blocked" else _set_status_direct(conn, task_id, "ready")
+            current = agent.get_task(conn, task_id)
+            ok = agent.unblock_task(conn, task_id) if current and current.status == "blocked" else _set_status_direct(conn, task_id, "ready")
         elif status == "archived":
-            ok = kanban_db.archive_task(conn, task_id)
+            ok = agent.archive_task(conn, task_id)
         elif status in ("todo", "triage"):
             ok = _set_status_direct(conn, task_id, status)
         else:
@@ -610,14 +610,14 @@ def _apply_task_update(conn, task_id: str, payload: UpdateTaskBody) -> dict[str,
 
     if payload.assignee is not None:
         try:
-            ok = kanban_db.assign_task(conn, task_id, assignee)
+            ok = agent.assign_task(conn, task_id, assignee)
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         if not ok:
             raise HTTPException(status_code=404, detail="task not found")
 
     if updates:
-        with kanban_db.write_txn(conn):
+        with agent.write_txn(conn):
             # Safe dynamic column list: every key comes from the static
             # WRITEABLE_TASK_FIELDS whitelist above; values stay parameterized.
             sets = ", ".join(f"{field} = ?" for field in updates)
@@ -626,20 +626,20 @@ def _apply_task_update(conn, task_id: str, payload: UpdateTaskBody) -> dict[str,
             conn.execute(sql, vals)
             _insert_event(conn, task_id, "edited", {"fields": sorted(updates)})
 
-    updated = kanban_db.get_task(conn, task_id)
+    updated = agent.get_task(conn, task_id)
     return task_dict(updated) if updated else {}
 
 
 def _task_detail(conn, task_id: str, *, board: str) -> dict[str, Any]:
-    task = kanban_db.get_task(conn, task_id)
+    task = agent.get_task(conn, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"task {task_id} not found")
     return {
         "task": task_dict(task),
         "links": links_for(conn, task_id),
-        "comments": [comment_dict(c) for c in kanban_db.list_comments(conn, task_id)],
-        "events": [event_dict(e) for e in kanban_db.list_events(conn, task_id)],
-        "runs": [run_dict(r) for r in kanban_db.list_runs(conn, task_id)],
+        "comments": [comment_dict(c) for c in agent.list_comments(conn, task_id)],
+        "events": [event_dict(e) for e in agent.list_events(conn, task_id)],
+        "runs": [run_dict(r) for r in agent.list_runs(conn, task_id)],
         "board": board,
     }
 
@@ -679,9 +679,9 @@ def update_app() -> dict[str, Any]:
 @router.post("/init")
 def init(board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _normalize_board(board)
-    if selected != "default" and not kanban_db.board_exists(selected):
-        kanban_db.create_board(selected)
-    path = kanban_db.init_db(board=selected)
+    if selected != "default" and not agent.board_exists(selected):
+        agent.create_board(selected)
+    path = agent.init_db(board=selected)
     return {"ok": True, "board": selected, "db_path": str(path)}
 
 
@@ -727,7 +727,7 @@ def create_workflow_draft(payload: WorkflowDraftCreateBody, board: Optional[str]
     max_steps = _clamp_max_steps(payload.max_steps, settings.workflow_default_max_steps, settings.workflow_max_steps)
     draft_id = workflow_drafts.new_draft_id()
     draft_path = workflow_drafts.draft_dir(settings, draft_id)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         profiles = workflow_drafts.available_profiles(conn)
         planner_profile = workflow_drafts.select_planner_profile(
@@ -842,7 +842,7 @@ def instantiate_workflow_draft(
 ) -> dict[str, Any]:
     selected = _resolve_board(board)
     settings = get_settings()
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         draft = _load_workflow_draft_for_board(settings, draft_id, selected)
         if draft.get("status") == "applied":
@@ -885,7 +885,7 @@ def instantiate_workflow_draft(
 @router.get("/workflows/instances/{instance_id}")
 def workflow_instance(instance_id: str, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         try:
             instance = workflows.workflow_instance(conn, instance_id)
@@ -909,15 +909,15 @@ def workflow_instance(instance_id: str, board: Optional[str] = Query(None)) -> d
 def list_boards(include_archived: bool = Query(False)) -> dict[str, Any]:
     boards = [
         _board_payload(board["slug"])
-        for board in kanban_db.list_boards(include_archived=include_archived)
+        for board in agent.list_boards(include_archived=include_archived)
     ]
-    return {"boards": boards, "current": kanban_db.get_current_board()}
+    return {"boards": boards, "current": agent.get_current_board()}
 
 
 @router.post("/boards")
 def create_board(payload: CreateBoardBody) -> dict[str, Any]:
     try:
-        meta = kanban_db.create_board(
+        meta = agent.create_board(
             payload.slug,
             name=payload.name,
             description=payload.description,
@@ -927,13 +927,13 @@ def create_board(payload: CreateBoardBody) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if payload.switch:
-        kanban_db.set_current_board(meta["slug"])
-    return {"board": _board_payload(meta["slug"]), "current": kanban_db.get_current_board()}
+        agent.set_current_board(meta["slug"])
+    return {"board": _board_payload(meta["slug"]), "current": agent.get_current_board()}
 
 
 @router.get("/boards/current")
 def current_board() -> dict[str, Any]:
-    slug = kanban_db.get_current_board()
+    slug = agent.get_current_board()
     return {"current": slug, "board": _board_payload(slug)}
 
 
@@ -946,7 +946,7 @@ def get_board_detail(slug: str) -> dict[str, Any]:
 @router.patch("/boards/{slug}")
 def patch_board(slug: str, payload: PatchBoardBody) -> dict[str, Any]:
     board = _resolve_board(slug)
-    meta = kanban_db.write_board_metadata(
+    meta = agent.write_board_metadata(
         board,
         name=payload.name,
         description=payload.description,
@@ -960,16 +960,16 @@ def patch_board(slug: str, payload: PatchBoardBody) -> dict[str, Any]:
 @router.delete("/boards/{slug}")
 def delete_board(slug: str, delete: bool = Query(False)) -> dict[str, Any]:
     try:
-        result = kanban_db.remove_board(slug, archive=not delete)
+        result = agent.remove_board(slug, archive=not delete)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"result": result, "current": kanban_db.get_current_board()}
+    return {"result": result, "current": agent.get_current_board()}
 
 
 @router.post("/boards/{slug}/switch")
 def switch_board(slug: str) -> dict[str, Any]:
     board = _resolve_board(slug)
-    kanban_db.set_current_board(board)
+    agent.set_current_board(board)
     return {"current": board, "board": _board_payload(board)}
 
 
@@ -992,10 +992,10 @@ def board_view(
         import os
 
         assignee = os.environ.get("USER") or None
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         try:
-            tasks = kanban_db.list_tasks(
+            tasks = agent.list_tasks(
                 conn,
                 assignee=assignee,
                 status=status,
@@ -1058,8 +1058,8 @@ def board_view(
             "column_order": BOARD_COLUMNS + (["archived"] if include_archived else []),
             "tasks": rows,
             "links": links,
-            "stats": kanban_db.board_stats(conn),
-            "assignees": kanban_db.known_assignees(conn),
+            "stats": agent.board_stats(conn),
+            "assignees": agent.known_assignees(conn),
             "tenants": tenants,
             "latest_event_id": int(latest_event_id),
         }
@@ -1068,20 +1068,38 @@ def board_view(
 
 
 @router.get("/board/table")
-def board_table(board: Optional[str] = Query(None), include_archived: bool = Query(False)) -> dict[str, Any]:
-    payload = board_view(board=board, include_archived=include_archived)
+def board_table(
+    board: Optional[str] = Query(None),
+    tenant: Optional[str] = Query(None),
+    assignee: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    mine: bool = Query(False),
+    q: Optional[str] = Query(None),
+    include_archived: bool = Query(False),
+) -> dict[str, Any]:
+    # Pass the resolved values. Calling board_view as a function otherwise
+    # leaves its Query defaults in place, and those objects have no strip().
+    payload = board_view(
+        board=board,
+        tenant=tenant,
+        assignee=assignee,
+        status=status,
+        mine=mine,
+        q=q,
+        include_archived=include_archived,
+    )
     return {"board": payload["board"], "rows": payload["tasks"], "stats": payload["stats"]}
 
 
 @router.post("/tasks")
 def create_task(payload: CreateTaskBody, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         if payload.status and payload.status not in INITIAL_TASK_STATUSES:
             raise HTTPException(status_code=400, detail="initial status can only be ready/todo/triage; use lifecycle endpoints for others")
         try:
-            task_id = kanban_db.create_task(
+            task_id = agent.create_task(
                 conn,
                 title=payload.title,
                 body=payload.body,
@@ -1125,11 +1143,11 @@ def bulk_create(payload: BulkCreateBody, board: Optional[str] = Query(None)) -> 
             items.append(CreateTaskBody(title=title, **defaults))
     results = []
     for item in items:
-        conn = kanban_db.connect(board=selected)
+        conn = agent.connect(board=selected)
         try:
             if item.status and item.status not in INITIAL_TASK_STATUSES:
                 raise ValueError("initial status can only be ready/todo/triage; use lifecycle endpoints for others")
-            task_id = kanban_db.create_task(
+            task_id = agent.create_task(
                 conn,
                 title=item.title,
                 body=item.body,
@@ -1158,7 +1176,7 @@ def bulk_create(payload: BulkCreateBody, board: Optional[str] = Query(None)) -> 
 @router.get("/tasks/{task_id}")
 def get_task(task_id: str, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         return _task_detail(conn, task_id, board=selected)
     finally:
@@ -1173,7 +1191,7 @@ def get_task_raw(task_id: str, board: Optional[str] = Query(None)) -> dict[str, 
 @router.patch("/tasks/{task_id}")
 def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         task = _apply_task_update(conn, task_id, payload)
         return {"task": task, "board": selected}
@@ -1186,15 +1204,15 @@ def assign_task(task_id: str, payload: AssignBody, board: Optional[str] = Query(
     selected = _resolve_board(board)
     profile = payload.assignee if payload.assignee is not None else payload.profile
     profile = _normalize_assignee(profile)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         try:
-            ok = kanban_db.assign_task(conn, task_id, profile)
+            ok = agent.assign_task(conn, task_id, profile)
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         if not ok:
             raise HTTPException(status_code=404, detail=f"task {task_id} not found")
-        return {"task": task_dict(kanban_db.get_task(conn, task_id)), "board": selected}
+        return {"task": task_dict(agent.get_task(conn, task_id)), "board": selected}
     finally:
         conn.close()
 
@@ -1208,9 +1226,9 @@ def claim_task(
 ) -> dict[str, Any]:
     selected = _resolve_board(board)
     body = payload or ClaimBody()
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        task = kanban_db.claim_task(
+        task = agent.claim_task(
             conn,
             task_id,
             ttl_seconds=body.ttl_seconds or ttl,
@@ -1218,7 +1236,8 @@ def claim_task(
         )
         if task is None:
             raise HTTPException(status_code=409, detail="task is not ready or already claimed")
-        return {"task": task_dict(task), "run": run_dict(kanban_db.active_run(conn, task_id)) if kanban_db.active_run(conn, task_id) else None}
+        active = agent.active_run(conn, task_id)
+        return {"task": task_dict(task), "run": run_dict(active) if active else None}
     finally:
         conn.close()
 
@@ -1226,20 +1245,20 @@ def claim_task(
 @router.post("/tasks/{task_id}/heartbeat")
 def heartbeat_task(task_id: str, payload: HeartbeatBody, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        ok = kanban_db.heartbeat_worker(conn, task_id, note=payload.note)
+        ok = agent.heartbeat_worker(conn, task_id, note=payload.note)
         claim_extended = None
         if payload.extend_claim:
-            claim_extended = kanban_db.heartbeat_claim(
+            claim_extended = agent.heartbeat_claim(
                 conn,
                 task_id,
-                ttl_seconds=payload.ttl_seconds or kanban_db.DEFAULT_CLAIM_TTL_SECONDS,
+                ttl_seconds=payload.ttl_seconds or agent.DEFAULT_CLAIM_TTL_SECONDS,
                 claimer=payload.claimer,
             )
         if not ok:
             raise HTTPException(status_code=409, detail="task is not running")
-        return {"ok": True, "claim_extended": claim_extended, "task": task_dict(kanban_db.get_task(conn, task_id))}
+        return {"ok": True, "claim_extended": claim_extended, "task": task_dict(agent.get_task(conn, task_id))}
     finally:
         conn.close()
 
@@ -1249,12 +1268,12 @@ def add_comment(task_id: str, payload: CommentBody, board: Optional[str] = Query
     if not payload.body.strip():
         raise HTTPException(status_code=400, detail="comment body is required")
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        if kanban_db.get_task(conn, task_id) is None:
+        if agent.get_task(conn, task_id) is None:
             raise HTTPException(status_code=404, detail=f"task {task_id} not found")
-        comment_id = kanban_db.add_comment(conn, task_id, author=payload.author or "kanban-webui", body=payload.body)
-        return {"ok": True, "comment_id": comment_id, "comments": [comment_dict(c) for c in kanban_db.list_comments(conn, task_id)]}
+        comment_id = agent.add_comment(conn, task_id, author=payload.author or "kanban-webui", body=payload.body)
+        return {"ok": True, "comment_id": comment_id, "comments": [comment_dict(c) for c in agent.list_comments(conn, task_id)]}
     finally:
         conn.close()
 
@@ -1262,11 +1281,11 @@ def add_comment(task_id: str, payload: CommentBody, board: Optional[str] = Query
 @router.post("/tasks/{task_id}/complete")
 def complete_task(task_id: str, payload: CompleteBody, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         results = []
         for item_id in _all_ids(task_id, payload.ids):
-            ok = kanban_db.complete_task(conn, item_id, result=payload.result, summary=payload.summary, metadata=payload.metadata)
+            ok = agent.complete_task(conn, item_id, result=payload.result, summary=payload.summary, metadata=payload.metadata)
             results.append({"task_id": item_id, "ok": ok})
         return {"results": results}
     finally:
@@ -1276,11 +1295,11 @@ def complete_task(task_id: str, payload: CompleteBody, board: Optional[str] = Qu
 @router.post("/tasks/{task_id}/block")
 def block_task(task_id: str, payload: BlockBody, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         results = []
         for item_id in _all_ids(task_id, payload.ids):
-            ok = kanban_db.block_task(conn, item_id, reason=payload.reason)
+            ok = agent.block_task(conn, item_id, reason=payload.reason)
             results.append({"task_id": item_id, "ok": ok})
         return {"results": results}
     finally:
@@ -1291,11 +1310,11 @@ def block_task(task_id: str, payload: BlockBody, board: Optional[str] = Query(No
 def unblock_task(task_id: str, payload: Optional[BlockBody] = None, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
     ids = payload.ids if payload else []
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         results = []
         for item_id in _all_ids(task_id, ids):
-            ok = kanban_db.unblock_task(conn, item_id)
+            ok = agent.unblock_task(conn, item_id)
             results.append({"task_id": item_id, "ok": ok})
         return {"results": results}
     finally:
@@ -1306,11 +1325,11 @@ def unblock_task(task_id: str, payload: Optional[BlockBody] = None, board: Optio
 def archive_task(task_id: str, payload: Optional[BlockBody] = None, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
     ids = payload.ids if payload else []
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         results = []
         for item_id in _all_ids(task_id, ids):
-            ok = kanban_db.archive_task(conn, item_id)
+            ok = agent.archive_task(conn, item_id)
             results.append({"task_id": item_id, "ok": ok})
         return {"results": results}
     finally:
@@ -1320,7 +1339,7 @@ def archive_task(task_id: str, payload: Optional[BlockBody] = None, board: Optio
 @router.post("/tasks/bulk")
 def bulk_update(payload: BulkTaskBody, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         results = []
         for task_id in payload.ids:
@@ -1346,10 +1365,10 @@ def bulk_update(payload: BulkTaskBody, board: Optional[str] = Query(None)) -> di
 @router.post("/links")
 def link_tasks(payload: LinkBody, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         try:
-            kanban_db.link_tasks(conn, payload.parent_id, payload.child_id)
+            agent.link_tasks(conn, payload.parent_id, payload.child_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, "links": links_for(conn, payload.child_id)}
@@ -1360,9 +1379,9 @@ def link_tasks(payload: LinkBody, board: Optional[str] = Query(None)) -> dict[st
 @router.delete("/links")
 def unlink_tasks(parent_id: str = Query(...), child_id: str = Query(...), board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        ok = kanban_db.unlink_tasks(conn, parent_id, child_id)
+        ok = agent.unlink_tasks(conn, parent_id, child_id)
         return {"ok": ok, "links": links_for(conn, child_id)}
     finally:
         conn.close()
@@ -1371,11 +1390,16 @@ def unlink_tasks(parent_id: str = Query(...), child_id: str = Query(...), board:
 @router.get("/tasks/{task_id}/runs")
 def task_runs(task_id: str, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        if kanban_db.get_task(conn, task_id) is None:
+        if agent.get_task(conn, task_id) is None:
             raise HTTPException(status_code=404, detail=f"task {task_id} not found")
-        return {"runs": [run_dict(r) for r in kanban_db.list_runs(conn, task_id)], "active_run": run_dict(kanban_db.active_run(conn, task_id)) if kanban_db.active_run(conn, task_id) else None}
+        runs = agent.list_runs(conn, task_id)
+        active = agent.select_active_run(runs)
+        return {
+            "runs": [run_dict(run) for run in runs],
+            "active_run": run_dict(active) if active else None,
+        }
     finally:
         conn.close()
 
@@ -1383,11 +1407,11 @@ def task_runs(task_id: str, board: Optional[str] = Query(None)) -> dict[str, Any
 @router.get("/tasks/{task_id}/events")
 def task_events(task_id: str, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        if kanban_db.get_task(conn, task_id) is None:
+        if agent.get_task(conn, task_id) is None:
             raise HTTPException(status_code=404, detail=f"task {task_id} not found")
-        return {"events": [event_dict(e) for e in kanban_db.list_events(conn, task_id)]}
+        return {"events": [event_dict(e) for e in agent.list_events(conn, task_id)]}
     finally:
         conn.close()
 
@@ -1395,14 +1419,14 @@ def task_events(task_id: str, board: Optional[str] = Query(None)) -> dict[str, A
 @router.get("/tasks/{task_id}/log")
 def task_log(task_id: str, board: Optional[str] = Query(None), tail: int = Query(65536, ge=1, le=2_000_000)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        if kanban_db.get_task(conn, task_id) is None:
+        if agent.get_task(conn, task_id) is None:
             raise HTTPException(status_code=404, detail=f"task {task_id} not found")
     finally:
         conn.close()
-    path = kanban_db.worker_log_path(task_id, board=selected)
-    content = kanban_db.read_worker_log(task_id, tail_bytes=tail, board=selected)
+    path = agent.worker_log_path(task_id, board=selected)
+    content = agent.read_worker_log(task_id, tail_bytes=tail, board=selected)
     size = path.stat().st_size if path.exists() else 0
     return {
         "task_id": task_id,
@@ -1418,11 +1442,11 @@ def task_log(task_id: str, board: Optional[str] = Query(None), tail: int = Query
 @router.get("/tasks/{task_id}/context")
 def task_context(task_id: str, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        if kanban_db.get_task(conn, task_id) is None:
+        if agent.get_task(conn, task_id) is None:
             raise HTTPException(status_code=404, detail=f"task {task_id} not found")
-        return {"task_id": task_id, "context": kanban_db.build_worker_context(conn, task_id)}
+        return {"task_id": task_id, "context": agent.build_worker_context(conn, task_id)}
     finally:
         conn.close()
 
@@ -1430,19 +1454,19 @@ def task_context(task_id: str, board: Optional[str] = Query(None)) -> dict[str, 
 @router.get("/tasks/{task_id}/monitor")
 def task_monitor(task_id: str, board: Optional[str] = Query(None), tail: int = Query(65536, ge=1, le=2_000_000)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        task = kanban_db.get_task(conn, task_id)
+        task = agent.get_task(conn, task_id)
         if task is None:
             raise HTTPException(status_code=404, detail=f"task {task_id} not found")
-        active = kanban_db.active_run(conn, task_id)
-        runs = kanban_db.list_runs(conn, task_id)
-        events = kanban_db.list_events(conn, task_id)[-50:]
+        active = agent.active_run(conn, task_id)
+        runs = agent.list_runs(conn, task_id)
+        events = agent.list_events(conn, task_id)[-50:]
         now = int(time.time())
         heartbeat_at = task.last_heartbeat_at or (active.last_heartbeat_at if active else None)
         heartbeat_age = now - int(heartbeat_at) if heartbeat_at else None
         log = task_log(task_id, board=selected, tail=tail)
-        context = kanban_db.build_worker_context(conn, task_id)
+        context = agent.build_worker_context(conn, task_id)
         return {
             "board": selected,
             "now": now,
@@ -1478,9 +1502,9 @@ def task_monitor(task_id: str, board: Optional[str] = Query(None), tail: int = Q
 @router.get("/stats")
 def stats(board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        return kanban_db.board_stats(conn)
+        return agent.board_stats(conn)
     finally:
         conn.close()
 
@@ -1488,9 +1512,9 @@ def stats(board: Optional[str] = Query(None)) -> dict[str, Any]:
 @router.get("/assignees")
 def assignees(board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        return {"assignees": kanban_db.known_assignees(conn)}
+        return {"assignees": agent.known_assignees(conn)}
     finally:
         conn.close()
 
@@ -1498,7 +1522,7 @@ def assignees(board: Optional[str] = Query(None)) -> dict[str, Any]:
 @router.get("/ops/summary")
 def ops_summary(board: Optional[str] = Query(None), recent_limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         return build_operations_summary(conn, board=selected, recent_limit=recent_limit)
     finally:
@@ -1508,7 +1532,7 @@ def ops_summary(board: Optional[str] = Query(None), recent_limit: int = Query(20
 @router.get("/events")
 def events(board: Optional[str] = Query(None), since: int = Query(0), limit: int = Query(100, ge=1, le=1000)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
         rows = conn.execute(
             "SELECT * FROM task_events WHERE id > ? ORDER BY id ASC LIMIT ?",
@@ -1562,9 +1586,9 @@ def dispatch(board: Optional[str] = Query(None), dry_run: bool = Query(True), ma
     selected = _resolve_board(board)
     if not dry_run and confirm != "dispatch":
         raise HTTPException(status_code=400, detail="non-dry-run dispatch requires confirm=dispatch")
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        result = kanban_db.dispatch_once(conn, dry_run=dry_run, max_spawn=max, board=selected)
+        result = agent.dispatch_once(conn, dry_run=dry_run, max_spawn=max, board=selected)
         try:
             from dataclasses import asdict
 
@@ -1581,9 +1605,9 @@ def home_channels(task_id: Optional[str] = Query(None), board: Optional[str] = Q
     subscribed: set[tuple[str, str, str]] = set()
     if task_id:
         selected = _resolve_board(board)
-        conn = kanban_db.connect(board=selected)
+        conn = agent.connect(board=selected)
         try:
-            subscribed = {_home_subscription_key(sub) for sub in kanban_db.list_notify_subs(conn, task_id)}
+            subscribed = {_home_subscription_key(sub) for sub in agent.list_notify_subs(conn, task_id)}
         finally:
             conn.close()
     return {"home_channels": [{**home, "subscribed": _home_subscription_key(home) in subscribed} for home in homes]}
@@ -1593,11 +1617,11 @@ def home_channels(task_id: Optional[str] = Query(None), board: Optional[str] = Q
 def subscribe_home_channel(task_id: str, platform: str, board: Optional[str] = Query(None)) -> dict[str, Any]:
     home = _home_for_platform(platform.strip().lower())
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        if kanban_db.get_task(conn, task_id) is None:
+        if agent.get_task(conn, task_id) is None:
             raise HTTPException(status_code=404, detail=f"task {task_id} not found")
-        kanban_db.add_notify_sub(
+        agent.add_notify_sub(
             conn,
             task_id=task_id,
             platform=home["platform"],
@@ -1613,9 +1637,9 @@ def subscribe_home_channel(task_id: str, platform: str, board: Optional[str] = Q
 def unsubscribe_home_channel(task_id: str, platform: str, board: Optional[str] = Query(None)) -> dict[str, Any]:
     home = _home_for_platform(platform.strip().lower())
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        ok = kanban_db.remove_notify_sub(
+        ok = agent.remove_notify_sub(
             conn,
             task_id=task_id,
             platform=home["platform"],
@@ -1630,11 +1654,11 @@ def unsubscribe_home_channel(task_id: str, platform: str, board: Optional[str] =
 @router.post("/notify")
 def notify_add(payload: NotifyBody, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        if kanban_db.get_task(conn, payload.task_id) is None:
+        if agent.get_task(conn, payload.task_id) is None:
             raise HTTPException(status_code=404, detail=f"task {payload.task_id} not found")
-        kanban_db.add_notify_sub(
+        agent.add_notify_sub(
             conn,
             task_id=payload.task_id,
             platform=payload.platform,
@@ -1642,7 +1666,7 @@ def notify_add(payload: NotifyBody, board: Optional[str] = Query(None)) -> dict[
             thread_id=payload.thread_id,
             user_id=payload.user_id,
         )
-        return {"ok": True, "subscriptions": kanban_db.list_notify_subs(conn, payload.task_id)}
+        return {"ok": True, "subscriptions": agent.list_notify_subs(conn, payload.task_id)}
     finally:
         conn.close()
 
@@ -1650,9 +1674,9 @@ def notify_add(payload: NotifyBody, board: Optional[str] = Query(None)) -> dict[
 @router.get("/notify")
 def notify_list(board: Optional[str] = Query(None), task_id: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        return {"subscriptions": kanban_db.list_notify_subs(conn, task_id)}
+        return {"subscriptions": agent.list_notify_subs(conn, task_id)}
     finally:
         conn.close()
 
@@ -1660,9 +1684,9 @@ def notify_list(board: Optional[str] = Query(None), task_id: Optional[str] = Que
 @router.delete("/notify")
 def notify_remove(task_id: str, platform: str, chat_id: str, thread_id: Optional[str] = None, board: Optional[str] = Query(None)) -> dict[str, Any]:
     selected = _resolve_board(board)
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        ok = kanban_db.remove_notify_sub(conn, task_id=task_id, platform=platform, chat_id=chat_id, thread_id=thread_id)
+        ok = agent.remove_notify_sub(conn, task_id=task_id, platform=platform, chat_id=chat_id, thread_id=thread_id)
         return {"ok": ok}
     finally:
         conn.close()
@@ -1678,12 +1702,12 @@ def gc(
     selected = _resolve_board(board)
     if confirm != "gc":
         raise HTTPException(status_code=400, detail="gc requires confirm=gc")
-    conn = kanban_db.connect(board=selected)
+    conn = agent.connect(board=selected)
     try:
-        events_deleted = kanban_db.gc_events(conn, older_than_seconds=event_retention_days * 24 * 3600)
+        events_deleted = agent.gc_events(conn, older_than_seconds=event_retention_days * 24 * 3600)
     finally:
         conn.close()
-    logs_deleted = kanban_db.gc_worker_logs(board=selected, older_than_seconds=log_retention_days * 24 * 3600)
+    logs_deleted = agent.gc_worker_logs(board=selected, older_than_seconds=log_retention_days * 24 * 3600)
     return {"events_deleted": events_deleted, "logs_deleted": logs_deleted}
 
 

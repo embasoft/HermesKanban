@@ -45,9 +45,14 @@ def _fake_proposal(
 
 
 def _patch_profiles(monkeypatch):
-    from kanban_webui.hermes_imports import kanban_db
+    from kanban_webui import agent_api
 
-    monkeypatch.setattr(kanban_db, "list_profiles_on_disk", lambda: ["default", "dev", "dev_plan"])
+    def fake_profiles():
+        return ["default", "dev", "dev_plan"]
+
+    # known_assignees calls list_profiles_on_disk inside the Hermes module.
+    monkeypatch.setattr(agent_api, "list_profiles_on_disk", fake_profiles)
+    monkeypatch.setattr(agent_api.kanban_db, "list_profiles_on_disk", fake_profiles)
 
 
 def _patch_planner(monkeypatch, seen: dict[str, Any] | None = None):

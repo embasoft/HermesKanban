@@ -8,10 +8,10 @@ def test_optional_token_auth(tmp_path, monkeypatch):
     monkeypatch.setenv('HERMES_KANBAN_WEBUI_TOKEN', 'secret-token')
     monkeypatch.delenv('HERMES_KANBAN_DB', raising=False)
     monkeypatch.delenv('HERMES_KANBAN_BOARD', raising=False)
-    from kanban_webui.hermes_imports import kanban_db
+    from kanban_webui import agent_api as agent
     from kanban_webui.app import create_app
 
-    kanban_db._INITIALIZED_PATHS.clear()
+    agent._INITIALIZED_PATHS.clear()
     client = TestClient(create_app())
     assert client.get('/api/config').status_code == 401
     assert client.get('/service/status').status_code == 401

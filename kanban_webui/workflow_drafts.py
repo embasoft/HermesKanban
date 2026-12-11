@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from .config import Settings
-from .hermes_imports import kanban_db
+from . import agent_api as agent
 
 DRAFT_PREFIX = "wfd_"
 PROMPT_WORKFLOW_SOURCE_ID = "prompt-generated-v1"
@@ -52,9 +52,9 @@ def draft_json_path(settings: Settings, draft_id: str) -> Path:
 
 def available_profiles(conn) -> list[dict[str, Any]]:
     """Return on-disk Hermes profiles suitable for planner/assignee choices."""
-    profiles = [dict(item) for item in kanban_db.known_assignees(conn) if item.get("on_disk")]
+    profiles = [dict(item) for item in agent.known_assignees(conn) if item.get("on_disk")]
     if not profiles:
-        profiles = [{"name": name, "on_disk": True, "counts": {}} for name in kanban_db.list_profiles_on_disk()]
+        profiles = [{"name": name, "on_disk": True, "counts": {}} for name in agent.list_profiles_on_disk()]
     return sorted(profiles, key=lambda item: item.get("name") or "")
 
 

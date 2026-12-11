@@ -1,7 +1,7 @@
 """Workflow template helpers for KanbanWebUI.
 
 MVP scope: instantiate a workflow template as a DAG of normal Hermes Kanban
-Tasks.  The Hermes kanban_db remains the source of truth; this module only
+Tasks.  The Hermes Kanban database remains the source of truth; this module only
 validates templates, renders step task fields, and writes the forward-compatible
 workflow columns already present on task rows.
 """
@@ -14,7 +14,7 @@ import time
 from copy import deepcopy
 from typing import Any, Iterable, Optional
 
-from .hermes_imports import kanban_db
+from . import agent_api as agent
 
 WORKFLOW_PREFIX = "workflow:"
 INSTANCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -198,7 +198,7 @@ def instantiate_workflow(
             task_id = existing_id
             existing_count += 1
         else:
-            task_id = kanban_db.create_task(
+            task_id = agent.create_task(
                 conn,
                 title=step["title"],
                 body=step.get("body"),
@@ -217,7 +217,7 @@ def instantiate_workflow(
             created_count += 1
         step_task_ids[step_key] = task_id
         attach_workflow_fields(conn, task_id, template["id"], step_key)
-        task = kanban_db.get_task(conn, task_id)
+        task = agent.get_task(conn, task_id)
         results.append(
             {
                 "step_key": step_key,
@@ -275,7 +275,7 @@ def instantiate_steps_workflow(
             task_id = existing_id
             existing_count += 1
         else:
-            task_id = kanban_db.create_task(
+            task_id = agent.create_task(
                 conn,
                 title=str(step.get("title") or step_key),
                 body=step.get("body"),
@@ -294,7 +294,7 @@ def instantiate_steps_workflow(
             created_count += 1
         step_task_ids[step_key] = task_id
         attach_workflow_fields(conn, task_id, source_id, step_key)
-        task = kanban_db.get_task(conn, task_id)
+        task = agent.get_task(conn, task_id)
         results.append(
             {
                 "step_key": step_key,
@@ -312,7 +312,7 @@ def instantiate_steps_workflow(
         for step in ordered_steps
     ])
     for link in preview_links:
-        kanban_db.link_tasks(conn, step_task_ids[link["parent_step"]], step_task_ids[link["child_step"]])
+        agent.link_tasks(conn, step_task_ids[link["parent_step"]], step_task_ids[link["child_step"]])
 
     return {
         "ok": True,
@@ -335,7 +335,7 @@ def workflow_instance(conn, instance_id: str) -> Optional[dict[str, Any]]:
     ).fetchall()
     if not rows:
         return None
-    tasks = [kanban_db.Task.from_row(row) for row in rows]
+    tasks = [agent.Task.from_row(row) for row in rows]
     template_id = next((task.workflow_template_id for task in tasks if task.workflow_template_id), None)
     template_order = _step_order(template_id)
     task_ids = [task.id for task in tasks]
@@ -389,7 +389,7 @@ def task_id_for_idempotency(conn, key: str) -> Optional[str]:
 
 
 def attach_workflow_fields(conn, task_id: str, template_id: str, step_key: str) -> None:
-    with kanban_db.write_txn(conn):
+    with agent.write_txn(conn):
         conn.execute(
             "UPDATE tasks SET workflow_template_id = ?, current_step_key = ? WHERE id = ?",
             (template_id, step_key, task_id),

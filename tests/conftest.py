@@ -14,9 +14,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv('HERMES_KANBAN_DB', raising=False)
     monkeypatch.delenv('HERMES_KANBAN_BOARD', raising=False)
     monkeypatch.delenv('HERMES_KANBAN_WEBUI_TOKEN', raising=False)
-    from kanban_webui.hermes_imports import kanban_db
+    from kanban_webui import agent_api as agent
 
-    kanban_db._INITIALIZED_PATHS.clear()
+    agent._INITIALIZED_PATHS.clear()
     from kanban_webui.app import create_app
 
     with TestClient(create_app()) as c:
