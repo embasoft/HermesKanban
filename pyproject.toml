@@ -10,11 +10,19 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
   "fastapi",
   "uvicorn",
   "pydantic",
+  # Hermes Agent imports ruamel.yaml from hermes_yaml.py. The agent pins these
+  # only for Python >= 3.14. 0.18.17 would require ruamel.yaml.clib on 3.14,
+  # and that package has no Windows ARM64 wheel.
+  "ruamel.yaml==0.18.16; python_version >= '3.14'",
+  # 0.18.16 does not pull in its C parser on 3.14. Install clib only where a
+  # cp314 wheel exists; other platforms keep the pure-Python parser.
+  "ruamel.yaml.clib==0.2.15; python_version >= '3.14' and platform_python_implementation == 'CPython' and (sys_platform == 'darwin' or (sys_platform == 'linux' and platform_machine in 'x86_64 aarch64 i686') or (sys_platform == 'win32' and platform_machine in 'AMD64 x86'))",
 ]
 
 [project.urls]

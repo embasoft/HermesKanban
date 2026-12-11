@@ -66,6 +66,8 @@ def test_hermes_kanban_wrapper_exposes_lifecycle_doctor_service_commands():
         "kanban-webui.pid",
         "/health",
         "server.py",
+        "import kanban_webui.app",
+        "--no-sync",
     ]:
         assert phrase in wrapper
 

@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Declare `ruamel.yaml==0.18.16` for Python 3.14, and `ruamel.yaml.clib==0.2.15` only where a wheel exists, so a fresh `uv sync` can import Hermes Agent.
+- Report the underlying import error when a Hermes checkout is present, and keep the `HERMES_AGENT_ROOT` hint when the checkout is missing.
+- Make `hermes-kanban doctor` fail when the app environment cannot import the Hermes checkout.
+
 ### Planned
 
 - Package-data based install support for `uv tool`/`pipx` once the runtime layout is stabilized.
