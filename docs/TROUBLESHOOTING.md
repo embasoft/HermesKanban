@@ -37,6 +37,27 @@ Set that value in `~/.hermes/kanban-webui.env`, then restart:
 hermes-kanban restart
 ```
 
+## Import fails even though the Hermes checkout is correct
+
+`hermes-kanban doctor` imports the WebUI in the existing app environment:
+
+```bash
+uv run --no-sync python -c "import kanban_webui.app"
+```
+
+`--no-sync` is intentional. Doctor checks the environment `hermes-kanban start` would use, and it does not install missing packages while checking.
+
+A missing checkout still tells you to set `HERMES_AGENT_ROOT`. If the checkout is present and the import fails, the message includes the underlying error (for example `No module named 'ruamel'`) and doctor exits with a failure.
+
+On Python 3.14 the Hermes checkout imports `ruamel.yaml`. This app declares `ruamel.yaml==0.18.16` for Python 3.14, and `ruamel.yaml.clib==0.2.15` only on platforms that publish a wheel (not Windows ARM64). `uv sync` from `scripts/install.sh` or the in-app update keeps those packages. Installing them by hand does not: the next exact `uv sync` removes undeclared packages.
+
+If doctor reports an import failure after an update:
+
+```bash
+uv sync
+hermes-kanban doctor
+```
+
 ## Port already in use
 
 Change the port in `~/.hermes/kanban-webui.env`:
