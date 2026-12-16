@@ -79,6 +79,8 @@ textarea { width: 100%; resize: vertical; }
 .profile-missing-badge, .chips .missing-assignee-chip { border-color: var(--warning); background: var(--warning-soft); color: var(--warning); font-weight: 900; }
 .profile-missing-badge { margin-left: auto; margin-right: 4px; border: 1px solid var(--warning); border-radius: 999px; padding: 3px 7px; font-size: 11px; line-height: 1; white-space: nowrap; }
 .card-foot { margin-top: 10px; color: var(--faint); font-size: 12px; }
+.card-live { display: inline-flex; align-items: center; gap: 6px; }
+.card-foot .running-elapsed { font-variant-numeric: tabular-nums; font-weight: 800; color: var(--link); white-space: nowrap; }
 .relation-badge { color: var(--ink); font-weight: 800; letter-spacing: .02em; }
 .dependency-overlay { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
 .dependency-edge { fill: none; stroke: var(--edge-stroke); stroke-width: 1.5; stroke-linecap: round; marker-end: url(#dependency-arrow); transition: opacity .14s ease, stroke-width .14s ease; }
