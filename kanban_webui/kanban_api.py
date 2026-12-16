@@ -973,6 +973,29 @@ def switch_board(slug: str) -> dict[str, Any]:
     return {"current": board, "board": _board_payload(board)}
 
 
+def _running_clock(conn, task, now: int) -> dict[str, int]:
+    """Elapsed time for a card that is running, from its active run only.
+
+    The active run is the open run (``ended_at`` unset) chosen by
+    ``agent.select_active_run``: latest ``started_at``, then highest ``id``.
+    Queued, done, and every other status stay without a clock. A running task
+    with no open run also stays without one — task.started_at is not a fallback.
+    """
+    if getattr(task, "status", None) != "running":
+        return {}
+    active = agent.active_run(conn, task.id)
+    if active is None:
+        return {}
+    started = getattr(active, "started_at", None)
+    if started is None:
+        return {}
+    started_at = int(started)
+    return {
+        "running_started_at": started_at,
+        "running_elapsed_seconds": max(0, now - started_at),
+    }
+
+
 @router.get("/board")
 def board_view(
     board: Optional[str] = Query(None),
@@ -1038,9 +1061,11 @@ def board_view(
         columns = {column: [] for column in BOARD_COLUMNS}
         if include_archived:
             columns["archived"] = []
+        now = int(time.time())
         rows = []
         for task in tasks:
             item = task_dict(task, include_body=False)
+            item.update(_running_clock(conn, task, now))
             item["link_counts"] = link_counts.get(task.id, {"parents": 0, "children": 0})
             item["comment_count"] = comment_counts.get(task.id, 0)
             item["progress"] = progress.get(task.id)

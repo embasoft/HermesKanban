@@ -402,3 +402,17 @@ def test_blueprint_dependency_ports_create_links_from_board():
     assert '.dependency-preview-edge' in style
     for key in ['parentPortHint', 'childPortHint', 'linkCreatedToast', 'linkInvalidToast']:
         assert key in i18n
+
+
+def test_running_card_elapsed_markup_is_only_for_running_cards():
+    root = Path(__file__).resolve().parents[1]
+    board = (root / 'static' / 'board.js').read_text(encoding='utf-8')
+    i18n = (root / 'static' / 'i18n.js').read_text(encoding='utf-8')
+    style = (root / 'static' / 'style.css').read_text(encoding='utf-8')
+    clock = board.split('function runningClockMarkup', 1)[1].split('function tickRunningElapsed', 1)[0]
+
+    assert "if (task.status !== 'running') return '';" in clock
+    assert 'running_elapsed_seconds' in clock
+    assert 'data-running-elapsed' in clock
+    assert '.card-foot .running-elapsed' in style
+    assert i18n.count('runningElapsed') >= 2

@@ -4,7 +4,47 @@ import { openTaskDrawer } from './drawer.js?v=20260508-02';
 import { attachDragHandlers } from './dragdrop.js?v=20260508-02';
 import { clearDependencyFocus, focusDependencyTask, renderDependencyOverlay, selectDependencyTask } from './dependency-lines.js?v=20260508-02';
 
-function card(task) {
+function formatRunningElapsed(seconds) {
+  const value = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (value < 60) return `${value}s`;
+  if (value < 3600) return `${Math.floor(value / 60)}m ${value % 60}s`;
+  const hours = Math.floor(value / 3600);
+  return `${hours}h ${Math.floor((value % 3600) / 60)}m`;
+}
+
+function displayedRunningElapsed(baseSeconds, capturedAtMs, nowMs = Date.now()) {
+  const base = Number(baseSeconds);
+  const captured = Number(capturedAtMs);
+  if (!Number.isFinite(base) || !Number.isFinite(captured)) return '';
+  return formatRunningElapsed(base + Math.max(0, (nowMs - captured) / 1000));
+}
+
+function runningClockMarkup(task, capturedAtMs) {
+  if (task.status !== 'running') return '';
+  const elapsed = Number(task.running_elapsed_seconds);
+  if (!Number.isFinite(elapsed)) return '<strong>LIVE</strong>';
+  const label = displayedRunningElapsed(elapsed, capturedAtMs);
+  const hint = escapeHtml(t('runningElapsed'));
+  return `<span class="card-live"><strong>LIVE</strong><span class="running-elapsed" data-running-elapsed="${elapsed}" data-running-elapsed-at="${capturedAtMs}" title="${hint}" aria-label="${hint}">${escapeHtml(label)}</span></span>`;
+}
+
+function tickRunningElapsed(nowMs = Date.now()) {
+  document.querySelectorAll('.running-elapsed[data-running-elapsed]').forEach(el => {
+    const label = displayedRunningElapsed(el.dataset.runningElapsed, el.dataset.runningElapsedAt, nowMs);
+    if (label && el.textContent !== label) el.textContent = label;
+  });
+}
+
+function ensureRunningElapsedClock() {
+  // The board poll reloads this baseline when events arrive. Between those
+  // refreshes the visible duration advances from the same server elapsed,
+  // without a page reload.
+  if (ensureRunningElapsedClock.started) return;
+  ensureRunningElapsedClock.started = true;
+  setInterval(() => tickRunningElapsed(), 1000);
+}
+
+function card(task, capturedAtMs) {
   const isUnassigned = !task.assignee;
   const assigneeHint = escapeHtml(t('profileMissing'));
   const assigneeChip = task.assignee
@@ -27,7 +67,7 @@ function card(task) {
     <h3>${escapeHtml(task.title)}</h3>
     ${task.body_preview ? `<p>${escapeHtml(task.body_preview)}</p>` : ''}
     <div class="chips">${assigneeChip}${chips.map(x => `<span>${escapeHtml(x)}</span>`).join('')}${progress}${workflow}</div>
-    <div class="card-foot"><span>💬 ${task.comment_count || 0}</span><span class="relation-badge" title="parents ${parents} · children ${children}">↑ ${parents} ↓ ${children}</span>${task.status === 'running' ? '<strong>LIVE</strong>' : ''}</div>
+    <div class="card-foot"><span>💬 ${task.comment_count || 0}</span><span class="relation-badge" title="parents ${parents} · children ${children}">↑ ${parents} ↓ ${children}</span>${runningClockMarkup(task, capturedAtMs)}</div>
   </article>`;
 }
 
@@ -42,15 +82,17 @@ export function renderKpis(data) {
 export function renderBoard(data) {
   const root = document.getElementById('board');
   const statuses = data.column_order || [];
+  const capturedAtMs = Date.now();
   root.style.setProperty('--kanban-column-count', String(Math.max(1, statuses.length)));
   root.innerHTML = statuses.map(status => {
     const tasks = data.columns[status] || [];
     return `<section class="board-column" data-status="${status}">
       <header><div><h2>${t(status)}</h2><small>${tasks.length}</small></div><button class="mini-add" data-status="${status}">＋</button></header>
       <div class="drop-placeholder"></div>
-      <div class="cards">${tasks.length ? tasks.map(card).join('') : `<div class="empty">${t('empty')}</div>`}</div>
+      <div class="cards">${tasks.length ? tasks.map(task => card(task, capturedAtMs)).join('') : `<div class="empty">${t('empty')}</div>`}</div>
     </section>`;
   }).join('');
+  ensureRunningElapsedClock();
   root.querySelectorAll('.task-card').forEach(el => {
     const open = () => {
       selectDependencyTask(el.dataset.taskId);
